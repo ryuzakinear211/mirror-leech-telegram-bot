@@ -281,6 +281,44 @@ def test_local_uploader_folder_and_seed_copy(monkeypatch):
         assert kwargs["files"] == 2
 
 
+def test_local_uploader_flat_dir(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp:
+        src_dir = os.path.join(tmp, "dl", "season1_pack")
+        sub_dir = os.path.join(src_dir, "nested")
+        dst_dir = os.path.join(tmp, "saved")
+        os.makedirs(sub_dir)
+        os.makedirs(dst_dir)
+        Path(os.path.join(dst_dir, "ep01.srt")).write_bytes(b"existing")
+        Path(os.path.join(sub_dir, "ep01.srt")).write_bytes(b"1234")
+        Path(os.path.join(src_dir, "ep02.srt")).write_bytes(b"56789")
+
+        local_mod, _, _, _, _ = _setup_stubs(monkeypatch, local_dir=dst_dir)
+
+        listener = types.SimpleNamespace(
+            up_dest="local",
+            name="season1_pack",
+            size=9,
+            seed=False,
+            local_flat=True,
+            is_cancelled=False,
+            on_upload_complete=AsyncMock(),
+            on_upload_error=AsyncMock(),
+        )
+        uploader = local_mod.LocalUploader(listener, src_dir)
+        asyncio.run(uploader.upload())
+
+        assert uploader.processed_bytes == 9
+        assert Path(os.path.join(dst_dir, "ep01.srt")).read_bytes() == b"existing"
+        assert Path(os.path.join(dst_dir, "ep01 (1).srt")).read_bytes() == b"1234"
+        assert Path(os.path.join(dst_dir, "ep02.srt")).read_bytes() == b"56789"
+        assert not os.path.exists(os.path.join(dst_dir, "season1_pack"))
+        kwargs = listener.on_upload_complete.await_args.kwargs
+        assert kwargs["mime_type"] == "Files"
+        assert kwargs["folders"] == 0
+        assert kwargs["files"] == 2
+        assert kwargs["rclone_path"] == dst_dir
+
+
 def test_upload_selector_local_and_gdrive_buttons(monkeypatch):
     _, selector_mod, _, FakeConfig, msg_mod = _setup_stubs(
         monkeypatch, local_dir="/app/downloads"

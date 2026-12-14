@@ -111,6 +111,7 @@ class TaskConfig:
         self.is_buzzheavier = False
         self.is_gofile = False
         self.is_local = False
+        self.local_flat = False
         self.equal_splits = False
         self.split_ext_suffix = False
         self.user_transmission = False

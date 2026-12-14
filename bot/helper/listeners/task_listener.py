@@ -392,6 +392,8 @@ class TaskListener(TaskConfig):
             if mime_type == "Folder":
                 msg += f"\n<b>SubFolders: </b>{folders}"
                 msg += f"\n<b>Files: </b>{files}"
+            elif mime_type == "Files":
+                msg += f"\n<b>Files: </b>{files}"
             if self.is_local:
                 msg += f"\n\n<b>Saved to Local:</b> <code>{escape(rclone_path)}</code>"
                 button = None

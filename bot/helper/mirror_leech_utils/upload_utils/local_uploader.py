@@ -86,13 +86,13 @@ class LocalUploader:
             pass
 
     def _transfer_sync(self, src: str, dst: str, is_file: bool, seed: bool) -> None:
-        self._start_time = time()
         if not seed:
             try:
                 replace(src, dst)
-                self.processed_bytes = self._listener.size or (
-                    stat(dst).st_size if is_file else 0
-                )
+                if is_file:
+                    self.processed_bytes += stat(dst).st_size
+                else:
+                    self.processed_bytes = self._listener.size
                 return
             except OSError as exc:
                 if exc.errno != EXDEV:
@@ -118,13 +118,35 @@ class LocalUploader:
 
     async def upload(self):
         dest_path = ""
+        saved_paths = []
         try:
+            self._start_time = time()
             dest_dir = resolve_local_dest(
                 self._listener.up_dest, Config.LOCAL_DOWNLOAD_DIR
             )
             await aiomakedirs(dest_dir, exist_ok=True)
 
             is_file = await aiopath.isfile(self._path)
+            is_flat = bool(getattr(self._listener, "local_flat", False)) and not is_file
+
+            if is_flat:
+                saved_paths = await self._upload_flat_dir(self._path, dest_dir)
+                if self.is_cancelled or self._listener.is_cancelled:
+                    for sp in saved_paths:
+                        await self._cleanup_partial(sp)
+                    return
+                LOGGER.info(
+                    f"Saved {len(saved_paths)} files flat locally into: {dest_dir}"
+                )
+                await self._listener.on_upload_complete(
+                    link="",
+                    files=len(saved_paths),
+                    folders=0,
+                    mime_type="Files",
+                    rclone_path=dest_dir,
+                )
+                return
+
             name = ospath.basename(self._path.rstrip("/")) or self._listener.name
             dest_path = await _get_unique_path(dest_dir, name, is_file)
 
@@ -156,10 +178,36 @@ class LocalUploader:
         except InterruptedError:
             LOGGER.info(f"Local save cancelled: {self._listener.name}")
             await self._cleanup_partial(dest_path)
+            for sp in saved_paths:
+                await self._cleanup_partial(sp)
         except Exception as e:
             LOGGER.error(f"Local upload failed: {e}")
             await self._cleanup_partial(dest_path)
+            for sp in saved_paths:
+                await self._cleanup_partial(sp)
             await self._listener.on_upload_error(str(e))
+
+    async def _upload_flat_dir(self, src_dir: str, dest_dir: str) -> list[str]:
+        file_list = await sync_to_async(
+            lambda: [
+                ospath.join(root, fname)
+                for root, _, files in walk(src_dir, followlinks=True)
+                for fname in sorted(files)
+            ]
+        )
+        saved_paths = []
+        for src_file in file_list:
+            if self.is_cancelled or self._listener.is_cancelled:
+                for sp in saved_paths:
+                    await self._cleanup_partial(sp)
+                raise InterruptedError("Task cancelled during flat local copy")
+            fname = ospath.basename(src_file)
+            dst_file = await _get_unique_path(dest_dir, fname, True)
+            await sync_to_async(
+                self._transfer_sync, src_file, dst_file, True, self._listener.seed
+            )
+            saved_paths.append(dst_file)
+        return saved_paths
 
     async def _cleanup_partial(self, dest_path: str):
         if not dest_path:

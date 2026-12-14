@@ -515,6 +515,7 @@ NOTE: Try each command without any argument to see more detalis.
 /{BotCommands.ListCommand} [query]: Search in Google Drive(s).
 /{BotCommands.DriveCommand} [folder_id/url]: Browse Google Drive index (copy to local or upload to Telegram).
 /{BotCommands.RcloneCommand} [remote:path]: Browse Rclone remotes index (copy to local or upload to Telegram).
+/{BotCommands.SubtitleCommand[0]} or /{BotCommands.SubtitleCommand[1]} [query]: Search & download subtitles from SubSource.
 /{BotCommands.SearchCommand} [query]: Search for torrents with API.
 /{BotCommands.StatusCommand}: Shows a status of all the downloads.
 /{BotCommands.StatsCommand}: Show stats of the machine where the bot is hosted in.

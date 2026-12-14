@@ -9,6 +9,7 @@ from .gd_count import count_node
 from .gd_delete import delete_file
 from .gd_drive import drive_index
 from .rc_drive import rclone_index
+from .subtitle import subtitle_search
 from .gd_search import gdrive_search, select_type
 from .help import arg_usage, bot_help
 from .mirror_leech import (
@@ -61,6 +62,7 @@ __all__ = [
     "delete_file",
     "drive_index",
     "rclone_index",
+    "subtitle_search",
     "gdrive_search",
     "select_type",
     "arg_usage",

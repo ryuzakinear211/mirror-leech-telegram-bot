@@ -361,6 +361,10 @@ async def set_bot_commands():
             BotCommands.RcloneCommand,
             "Browse Rclone remotes (copy local or upload Telegram)",
         ),
+        BotCommand(
+            BotCommands.SubtitleCommand[0],
+            f"or /{BotCommands.SubtitleCommand[1]} Search & download subtitles from SubSource",
+        ),
         BotCommand(BotCommands.SearchCommand, "Search for torrents with API"),
         BotCommand(BotCommands.NzbSearchCommand, "Search for NZBs"),
         BotCommand(

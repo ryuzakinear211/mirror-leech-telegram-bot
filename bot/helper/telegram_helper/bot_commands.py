@@ -25,6 +25,7 @@ class BotCommands:
     ListCommand = f"list{i}"
     DriveCommand = f"drive{i}"
     RcloneCommand = f"rclone{i}"
+    SubtitleCommand = [f"subtitle{i}", f"sub{i}"]
     SearchCommand = f"search{i}"
     StatusCommand = f"status{i}"
     UsersCommand = f"users{i}"
