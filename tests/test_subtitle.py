@@ -128,26 +128,22 @@ def _load_subtitle_mod(monkeypatch):
             self.user_dict = {}
             self.is_cancelled = False
             self.is_leech = False
+            self.is_local = False
+            self.local_flat = False
             self.up_dest = ""
             self.name = ""
             self.size = 0
             self.tag = "@tester"
             self.thumb = None
+            self.on_download_start = AsyncMock()
+            self.on_download_complete = AsyncMock()
+            self.on_download_error = AsyncMock()
 
         async def get_tag(self, text):
             self.tag = "@tester"
 
         async def before_start(self):
-            pass
-
-        async def on_download_start(self):
-            pass
-
-        async def on_download_complete(self):
-            pass
-
-        async def on_download_error(self, err):
-            pass
+            self.is_local = not self.is_leech and self.up_dest == "local"
 
     listener_mod = types.ModuleType("bot.helper.listeners.task_listener")
     listener_mod.TaskListener = FakeTaskListener
@@ -591,3 +587,152 @@ def test_subsource_browser_search_filter_and_action(monkeypatch):
         assert captured.get("removed") is True
 
     asyncio.run(run())
+
+
+def test_subsource_task_waits_for_extract_mode_before_starting_status(monkeypatch):
+    mod, msg_mod = _load_subtitle_mod(monkeypatch)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mod.DOWNLOAD_DIR = tmp.rstrip(os.sep) + os.sep
+
+        captured = {}
+
+        class FakeClient:
+            def add_handler(self, handler, group=0):
+                captured["handler"] = handler
+                return (handler, group)
+
+            def remove_handler(self, handler, group=0):
+                captured["removed"] = True
+
+        async def fake_browse(self, keep_message_on_action=False):
+            assert keep_message_on_action is True
+            self._reply_to = "browser_msg"
+            return (
+                {"movieId": 202, "title": "Stranger Things", "season": 2},
+                {
+                    "subtitleId": 55501,
+                    "releaseInfo": ["Stranger.Things.S02.WEBRip"],
+                    "size": 100,
+                },
+                "local",
+            )
+
+        async def fake_fetch_archive(self):
+            os.makedirs(self._dest_dir, exist_ok=True)
+            zpath = os.path.join(self._dest_dir, "Stranger.Things.S02.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("ep01.srt", "1\nhello\n")
+                zf.writestr("ep02.srt", "2\nworld\n")
+            self.processed_bytes = os.path.getsize(zpath)
+            self.total_bytes = self.processed_bytes
+            self._download_elapsed = 0.05
+            return zpath, "Stranger.Things.S02.zip"
+
+        monkeypatch.setattr(mod.SubSourceBrowser, "browse", fake_browse)
+        monkeypatch.setattr(mod.SubSourceDownload, "fetch_archive", fake_fetch_archive)
+
+        fake_msg = types.SimpleNamespace(
+            id=91,
+            text="/sub Stranger Things",
+            reply_to_message=None,
+            from_user=types.SimpleNamespace(id=1001),
+        )
+        task = mod.SubSourceTask(FakeClient(), fake_msg)
+
+        async def run():
+            ev = asyncio.create_task(task.new_event())
+            await asyncio.sleep(0.05)
+
+            # While waiting for user to choose extract mode, status must NOT have started.
+            assert msg_mod.send_status_message.await_count == 0
+            assert task.on_download_start.await_count == 0
+            assert 91 not in mod.task_dict
+            assert "Multi-File Subtitle (2 files)" in msg_mod.edit_message.await_args.args[1]
+
+            # User chooses "Extract Without Folder" (flat)
+            await captured["handler"].callback(
+                None,
+                types.SimpleNamespace(
+                    data="subext 91 flat", message="browser_msg", answer=AsyncMock()
+                ),
+            )
+            await ev
+
+            assert task.local_flat is True
+            assert task.on_download_start.await_count == 1
+            assert msg_mod.send_status_message.await_count == 1
+            assert task.on_download_complete.await_count == 1
+            assert 91 in mod.task_dict
+            extracted_dir = os.path.join(tmp, "91", task.name)
+            assert sorted(os.listdir(extracted_dir)) == ["ep01.srt", "ep02.srt"]
+
+        asyncio.run(run())
+
+
+def test_subsource_task_cancel_extract_mode_never_starts_status(monkeypatch):
+    mod, msg_mod = _load_subtitle_mod(monkeypatch)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mod.DOWNLOAD_DIR = tmp.rstrip(os.sep) + os.sep
+
+        captured = {}
+
+        class FakeClient:
+            def add_handler(self, handler, group=0):
+                captured["handler"] = handler
+                return (handler, group)
+
+            def remove_handler(self, handler, group=0):
+                captured["removed"] = True
+
+        async def fake_browse(self, keep_message_on_action=False):
+            self._reply_to = "browser_msg"
+            return (
+                {"movieId": 202, "title": "Stranger Things", "season": 2},
+                {"subtitleId": 55501, "releaseInfo": ["Pack"], "size": 100},
+                "local",
+            )
+
+        async def fake_fetch_archive(self):
+            os.makedirs(self._dest_dir, exist_ok=True)
+            zpath = os.path.join(self._dest_dir, "Pack.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("ep01.srt", "1")
+                zf.writestr("ep02.srt", "2")
+            return zpath, "Pack.zip"
+
+        monkeypatch.setattr(mod.SubSourceBrowser, "browse", fake_browse)
+        monkeypatch.setattr(mod.SubSourceDownload, "fetch_archive", fake_fetch_archive)
+
+        fake_msg = types.SimpleNamespace(
+            id=92,
+            text="/sub Stranger Things",
+            reply_to_message=None,
+            from_user=types.SimpleNamespace(id=1001),
+        )
+        task = mod.SubSourceTask(FakeClient(), fake_msg)
+
+        async def run():
+            ev = asyncio.create_task(task.new_event())
+            await asyncio.sleep(0.05)
+
+            assert msg_mod.send_status_message.await_count == 0
+            assert task.on_download_start.await_count == 0
+            assert 92 not in mod.task_dict
+
+            await captured["handler"].callback(
+                None,
+                types.SimpleNamespace(
+                    data="subext 92 cancel", message="browser_msg", answer=AsyncMock()
+                ),
+            )
+            await ev
+
+            assert msg_mod.send_status_message.await_count == 0
+            assert task.on_download_start.await_count == 0
+            assert task.on_download_complete.await_count == 0
+            assert 92 not in mod.task_dict
+            assert not os.path.exists(os.path.join(tmp, "92"))
+
+        asyncio.run(run())

@@ -323,12 +323,19 @@ async def _extract_mode_callback(_, query, obj):
 
 
 class ExtractModeSelector:
-    def __init__(self, listener, archive_name: str, file_count: int, timeout: int = 60):
+    def __init__(
+        self,
+        listener,
+        archive_name: str,
+        file_count: int,
+        timeout: int = 60,
+        reply_to=None,
+    ):
         self.listener = listener
         self._archive_name = archive_name
         self._file_count = file_count
         self._timeout = timeout
-        self._reply_to = None
+        self._reply_to = reply_to
         self.event = Event()
         self.choice = None
         self.error = ""
@@ -366,9 +373,13 @@ class ExtractModeSelector:
             group=-1,
         )
         try:
-            self._reply_to = await send_message(
-                self.listener.message, msg, buttons.build_menu(1, f_cols=1)
-            )
+            markup = buttons.build_menu(1, f_cols=1)
+            if self._reply_to is None:
+                self._reply_to = await send_message(
+                    self.listener.message, msg, markup
+                )
+            else:
+                await edit_message(self._reply_to, msg, markup)
             await wait_for(self.event.wait(), timeout=self._timeout)
         except Exception:
             self.choice = None
@@ -516,73 +527,76 @@ class SubSourceDownload:
         self._dest_dir = dest_dir
         self._fallback_name = fallback_name
         self._start_time = time()
+        self._download_elapsed = None
         self.processed_bytes = 0
         self.total_bytes = listener.size or 0
         self.is_cancelled = False
-        self._selector = None
 
     @property
     def speed(self):
-        elapsed = time() - self._start_time
+        elapsed = (
+            self._download_elapsed
+            if self._download_elapsed is not None
+            else (time() - self._start_time)
+        )
         if elapsed <= 0:
             return 0
         return self.processed_bytes / elapsed
 
-    async def download(self):
-        try:
-            await aiomakedirs(self._dest_dir, exist_ok=True)
-            url = f"{SUBSOURCE_API_BASE}/subtitles/{self._subtitle_id}/download"
-            headers = {
-                "X-API-Key": self._api_key,
-                "User-Agent": "mltb/1.0",
-            }
-            self._start_time = time()
-            async with AsyncClient(
-                follow_redirects=True, timeout=Timeout(30.0)
-            ) as client:
-                async with client.stream("GET", url, headers=headers) as resp:
-                    if resp.status_code != 200:
-                        body = (await resp.aread()).decode("utf-8", "ignore")[:300]
-                        raise RuntimeError(
-                            f"SubSource download failed (HTTP {resp.status_code}): {body}"
-                        )
-                    content_length = resp.headers.get("Content-Length")
-                    if content_length and content_length.isdigit():
-                        self.total_bytes = int(content_length)
-                        self._listener.size = self.total_bytes
-
-                    filename = _extract_filename_from_cd(
-                        resp.headers.get("Content-Disposition"),
-                        self._fallback_name,
+    async def fetch_archive(self) -> tuple[str, str]:
+        await aiomakedirs(self._dest_dir, exist_ok=True)
+        url = f"{SUBSOURCE_API_BASE}/subtitles/{self._subtitle_id}/download"
+        headers = {
+            "X-API-Key": self._api_key,
+            "User-Agent": "mltb/1.0",
+        }
+        self._start_time = time()
+        self._download_elapsed = None
+        async with AsyncClient(
+            follow_redirects=True, timeout=Timeout(30.0)
+        ) as client:
+            async with client.stream("GET", url, headers=headers) as resp:
+                if resp.status_code != 200:
+                    body = (await resp.aread()).decode("utf-8", "ignore")[:300]
+                    raise RuntimeError(
+                        f"SubSource download failed (HTTP {resp.status_code}): {body}"
                     )
-                    archive_path = ospath.join(self._dest_dir, filename)
-                    with open(archive_path, "wb") as fh:
-                        async for chunk in resp.aiter_bytes(chunk_size=65536):
-                            if self.is_cancelled or self._listener.is_cancelled:
-                                return
-                            fh.write(chunk)
-                            self.processed_bytes += len(chunk)
+                content_length = resp.headers.get("Content-Length")
+                if content_length and content_length.isdigit():
+                    self.total_bytes = int(content_length)
+                    self._listener.size = self.total_bytes
+
+                filename = _extract_filename_from_cd(
+                    resp.headers.get("Content-Disposition"),
+                    self._fallback_name,
+                )
+                archive_path = ospath.join(self._dest_dir, filename)
+                with open(archive_path, "wb") as fh:
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        if self.is_cancelled or self._listener.is_cancelled:
+                            return "", ""
+                        fh.write(chunk)
+                        self.processed_bytes += len(chunk)
+
+        self._download_elapsed = max(time() - self._start_time, 1e-6)
+        if not self.total_bytes and self.processed_bytes:
+            self.total_bytes = self.processed_bytes
+            self._listener.size = self.processed_bytes
+        return archive_path, filename
+
+    async def download(
+        self, prefetched_path: str | None = None, flatten: bool = False
+    ):
+        try:
+            if prefetched_path:
+                archive_path = prefetched_path
+            else:
+                archive_path, _ = await self.fetch_archive()
+                if not archive_path:
+                    return
 
             if self.is_cancelled or self._listener.is_cancelled:
                 return
-
-            zip_members = await sync_to_async(_list_safe_zip_members, archive_path)
-            flatten = False
-            if len(zip_members) > 1 and self._listener.is_local:
-                selector = ExtractModeSelector(
-                    self._listener, filename, len(zip_members)
-                )
-                self._selector = selector
-                try:
-                    mode = await selector.choose()
-                except ValueError as cancel_err:
-                    if not self.is_cancelled:
-                        await self._listener.on_download_error(str(cancel_err))
-                    return
-                finally:
-                    self._selector = None
-                flatten = mode == "flat"
-                self._listener.local_flat = flatten
 
             final_name = await sync_to_async(
                 _extract_subtitle_archive, archive_path, self._dest_dir, flatten
@@ -600,9 +614,6 @@ class SubSourceDownload:
     async def cancel_task(self):
         self.is_cancelled = True
         self._listener.is_cancelled = True
-        if self._selector is not None:
-            self._selector.error = "Download cancelled by user!"
-            self._selector.event.set()
         LOGGER.info(f"Cancelling SubSource Download: {self._listener.name}")
         await self._listener.on_download_error("Download cancelled by user!")
 
@@ -973,7 +984,7 @@ class SubSourceBrowser:
         )
         await self._send_or_edit(msg, buttons.build_menu(1, f_cols=2))
 
-    async def browse(self):
+    async def browse(self, keep_message_on_action: bool = False):
         raw_movies = await self.api.search_movies(self.query)
         if not raw_movies:
             raise ValueError(f"No movies or shows found for: {self.query}")
@@ -1013,8 +1024,15 @@ class SubSourceBrowser:
             self.listener.is_cancelled = True
         finally:
             self.listener.client.remove_handler(*handler)
-            if self._reply_to is not None:
+            should_keep = (
+                keep_message_on_action
+                and bool(self.action)
+                and bool(self.selected_subtitle)
+                and not self.listener.is_cancelled
+            )
+            if self._reply_to is not None and not should_keep:
                 await delete_message(self._reply_to)
+                self._reply_to = None
 
         if not self.action or not self.selected_subtitle or self.listener.is_cancelled:
             raise ValueError(self.error or "Task has been cancelled!")
@@ -1066,11 +1084,12 @@ class SubSourceTask(TaskListener):
         api_client = SubSourceClient(api_key)
         browser = SubSourceBrowser(self, api_client, query=query, language=language)
         try:
-            movie, subtitle, action = await browser.browse()
+            movie, subtitle, action = await browser.browse(keep_message_on_action=True)
         except Exception as e:
             await send_message(self.message, f"{self.tag} {escape(str(e))}")
             return
 
+        browser_msg = browser._reply_to
         sub_id = subtitle["subtitleId"]
         releases = subtitle.get("releaseInfo") or []
         base_label = (
@@ -1092,8 +1111,60 @@ class SubSourceTask(TaskListener):
         try:
             await self.before_start()
         except Exception as e:
+            if browser_msg is not None:
+                await delete_message(browser_msg)
             await send_message(self.message, f"{self.tag} {escape(str(e))}")
             return
+
+        dl_dir = f"{DOWNLOAD_DIR}{self.mid}"
+        downloader = SubSourceDownload(self, api_key, sub_id, dl_dir, fallback_name)
+        prefetched_path = None
+        flatten = False
+
+        if self.is_local:
+            if browser_msg is not None:
+                await edit_message(
+                    browser_msg,
+                    f"<b>SubSource</b>\n\n⏳ Checking subtitle archive: <code>{escape(_truncate_name(self.name, 100))}</code>",
+                )
+            try:
+                prefetched_path, filename = await downloader.fetch_archive()
+            except (HTTPError, Exception) as e:
+                if browser_msg is not None:
+                    await delete_message(browser_msg)
+                shutil_rmtree(dl_dir, ignore_errors=True)
+                LOGGER.error(f"SubSource download error: {e}")
+                await send_message(self.message, f"{self.tag} {escape(str(e))}")
+                return
+
+            if not prefetched_path or self.is_cancelled:
+                if browser_msg is not None:
+                    await delete_message(browser_msg)
+                shutil_rmtree(dl_dir, ignore_errors=True)
+                return
+
+            zip_members = await sync_to_async(_list_safe_zip_members, prefetched_path)
+            if len(zip_members) > 1:
+                selector = ExtractModeSelector(
+                    self, filename, len(zip_members), reply_to=browser_msg
+                )
+                browser_msg = None
+                try:
+                    mode = await selector.choose()
+                except ValueError as cancel_err:
+                    shutil_rmtree(dl_dir, ignore_errors=True)
+                    await send_message(
+                        self.message, f"{self.tag} {escape(str(cancel_err))}"
+                    )
+                    return
+                flatten = mode == "flat"
+                self.local_flat = flatten
+            elif browser_msg is not None:
+                await delete_message(browser_msg)
+                browser_msg = None
+        elif browser_msg is not None:
+            await delete_message(browser_msg)
+            browser_msg = None
 
         gid = token_urlsafe(12)
         add_to_queue, event = await check_running_tasks(self)
@@ -1105,10 +1176,9 @@ class SubSourceTask(TaskListener):
             await send_status_message(self.message)
             await event.wait()
             if self.is_cancelled:
+                shutil_rmtree(dl_dir, ignore_errors=True)
                 return
 
-        dl_dir = f"{DOWNLOAD_DIR}{self.mid}"
-        downloader = SubSourceDownload(self, api_key, sub_id, dl_dir, fallback_name)
         async with task_dict_lock:
             task_dict[self.mid] = SubSourceStatus(self, downloader, gid)
 
@@ -1119,7 +1189,7 @@ class SubSourceTask(TaskListener):
             await self.on_download_start()
             await send_status_message(self.message)
 
-        await downloader.download()
+        await downloader.download(prefetched_path=prefetched_path, flatten=flatten)
 
 
 async def subtitle_search(client, message):
