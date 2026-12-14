@@ -23,6 +23,8 @@ class BotCommands:
     CancelAllCommand = f"cancelall{i}"
     ForceStartCommand = [f"forcestart{i}", f"fs{i}"]
     ListCommand = f"list{i}"
+    DriveCommand = f"drive{i}"
+    RcloneCommand = f"rclone{i}"
     SearchCommand = f"search{i}"
     StatusCommand = f"status{i}"
     UsersCommand = f"users{i}"

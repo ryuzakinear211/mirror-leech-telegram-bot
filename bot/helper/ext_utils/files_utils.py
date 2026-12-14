@@ -16,6 +16,7 @@ from aiofiles.os import (
 )
 
 from ... import LOGGER, DOWNLOAD_DIR
+from ...core.config_manager import Config
 from ...core.torrent_manager import TorrentManager
 from .bot_utils import sync_to_async, cmd_exec
 from .exceptions import NotSupportedExtractionArchive
@@ -172,6 +173,8 @@ async def clean_all():
     LOGGER.info("Cleaning Download Directory")
     await (await create_subprocess_exec("rm", "-rf", DOWNLOAD_DIR)).wait()
     await aiomakedirs(DOWNLOAD_DIR, exist_ok=True)
+    if local_dir := Config.LOCAL_DOWNLOAD_DIR:
+        await aiomakedirs(local_dir, exist_ok=True)
 
 
 async def clean_unwanted(opath):

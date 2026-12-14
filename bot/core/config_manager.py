@@ -40,6 +40,7 @@ class Config:
     LEECH_DUMP_CHAT = ""
     LEECH_FILENAME_PREFIX = ""
     LEECH_SPLIT_SIZE = 2097152000
+    LOCAL_DOWNLOAD_DIR = "/app/downloads"
     MEDIA_GROUP = False
     HYBRID_LEECH = False
     HYDRA_IP = ""
@@ -143,8 +144,16 @@ class Config:
         converted_value = cls._convert(attr, value)
         if isinstance(converted_value, str):
             converted_value = converted_value.strip()
-        if attr == "DEFAULT_UPLOAD" and converted_value not in {"gd", "bh", "gf"}:
+        if attr == "DEFAULT_UPLOAD" and converted_value not in {
+            "gd",
+            "bh",
+            "gf",
+            "local",
+        }:
             return "rc"
+        if attr == "LOCAL_DOWNLOAD_DIR":
+            val = converted_value.rstrip("/") if converted_value != "/" else "/"
+            return val or "/app/downloads"
         if attr in {
             "BASE_URL",
             "RCLONE_SERVE_URL",

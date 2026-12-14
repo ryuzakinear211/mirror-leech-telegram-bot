@@ -36,6 +36,8 @@ from .ext_utils.bot_utils import (
 from .ext_utils.bulk_links import extract_bulk_links
 from .mirror_leech_utils.gdrive_utils.list import GoogleDriveList
 from .mirror_leech_utils.rclone_utils.list import RcloneList
+from .mirror_leech_utils.upload_utils.local_uploader import resolve_local_dest
+from .mirror_leech_utils.upload_utils.upload_selector import UploadDestinationSelector
 from .mirror_leech_utils.status_utils.sevenz_status import SevenZStatus
 from .mirror_leech_utils.status_utils.ffmpeg_status import FFmpegStatus
 from .telegram_helper.bot_commands import BotCommands
@@ -108,6 +110,7 @@ class TaskConfig:
         self.is_torbox = False
         self.is_buzzheavier = False
         self.is_gofile = False
+        self.is_local = False
         self.equal_splits = False
         self.split_ext_suffix = False
         self.user_transmission = False
@@ -285,13 +288,29 @@ class TaskConfig:
             self.user_dict.get("DEFAULT_UPLOAD", "") or Config.DEFAULT_UPLOAD
         )
         if self.is_leech:
-            if self.up_dest == "gf" or self.up_dest.startswith(("bh:", "mt:bh:")) or self.up_dest == "bh":
+            if (
+                self.up_dest == "gf"
+                or self.up_dest.startswith(("bh:", "mt:bh:"))
+                or self.up_dest == "bh"
+                or self.up_dest == "local"
+                or self.up_dest.startswith("local:")
+            ):
                 raise ValueError(
-                    "GoFile/BuzzHeavier uploads are mirror-only, use /mirror instead of leech!"
+                    "Local/GoFile/BuzzHeavier uploads are mirror-only, use /mirror instead of leech!"
                 )
             default_upload = ""
-        if (
-            default_upload == "bh"
+        elif not self.is_clone and not self.is_rss and not self.up_dest:
+            self.up_dest = await UploadDestinationSelector(self).choose()
+
+        if not self.is_leech and (
+            self.up_dest == "local"
+            or self.up_dest.startswith("local:")
+            or (not self.up_dest and default_upload == "local")
+        ):
+            self.is_local = True
+            self.up_dest = resolve_local_dest(self.up_dest, Config.LOCAL_DOWNLOAD_DIR)
+        elif (
+            (not self.up_dest and default_upload == "bh")
             or self.up_dest == "bh"
             or self.up_dest.startswith(("bh:", "mt:bh:"))
         ):
@@ -315,10 +334,15 @@ class TaskConfig:
                     "BUZZHEAVIER_ACCOUNT_ID is required to be filled in config to upload to Buzzheavier!"
                 )
             self.is_buzzheavier = True
-        elif default_upload == "gf" or self.up_dest == "gf":
+        elif (not self.up_dest and default_upload == "gf") or self.up_dest == "gf":
             self.is_gofile = True
 
-        if not self.is_leech and not self.is_buzzheavier and not self.is_gofile:
+        if (
+            not self.is_leech
+            and not self.is_local
+            and not self.is_buzzheavier
+            and not self.is_gofile
+        ):
             self.stop_duplicate = (
                 self.user_dict.get("STOP_DUPLICATE")
                 or "STOP_DUPLICATE" not in self.user_dict
@@ -383,7 +407,7 @@ class TaskConfig:
                     self.link
                 ) != self.get_config_path(self.up_dest):
                     raise ValueError("You must use the same config to clone!")
-        elif not self.is_buzzheavier and not self.is_gofile:
+        elif not self.is_local and not self.is_buzzheavier and not self.is_gofile:
             self.up_dest = (
                 self.up_dest
                 or self.user_dict.get("LEECH_DUMP_CHAT")
@@ -593,7 +617,7 @@ class TaskConfig:
                     else:
                         temp_dict[ch] = {"thread_id": None, "last_sent_msg": None}
                 self.clone_dump_chats = temp_dict
-            if self.thumb != "none" and is_telegram_link(self.thumb):
+            if self.thumb and self.thumb != "none" and is_telegram_link(self.thumb):
                 msg = (await get_tg_link_message(self.thumb))[0]
                 self.thumb = (
                     await create_thumb(msg) if msg.photo or msg.document else ""

@@ -513,6 +513,8 @@ NOTE: Try each command without any argument to see more detalis.
 /{BotCommands.ForceStartCommand[0]} or /{BotCommands.ForceStartCommand[1]} [gid]: Force start task by gid or reply.
 /{BotCommands.CancelAllCommand} [query]: Cancel all [status] tasks.
 /{BotCommands.ListCommand} [query]: Search in Google Drive(s).
+/{BotCommands.DriveCommand} [folder_id/url]: Browse Google Drive index (copy to local or upload to Telegram).
+/{BotCommands.RcloneCommand} [remote:path]: Browse Rclone remotes index (copy to local or upload to Telegram).
 /{BotCommands.SearchCommand} [query]: Search for torrents with API.
 /{BotCommands.StatusCommand}: Shows a status of all the downloads.
 /{BotCommands.StatsCommand}: Show stats of the machine where the bot is hosted in.

@@ -27,7 +27,7 @@ def is_gdrive_link(url: str):
 
 
 def is_telegram_link(url: str):
-    return url.startswith(("https://t.me/", "tg://openmessage?user_id="))
+    return bool(url) and url.startswith(("https://t.me/", "tg://openmessage?user_id="))
 
 
 def is_share_link(url: str):

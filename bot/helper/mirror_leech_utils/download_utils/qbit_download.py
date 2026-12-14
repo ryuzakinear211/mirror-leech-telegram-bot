@@ -71,7 +71,10 @@ async def add_qb_torrent(listener, path, ratio, seed_time):
             return
         tor_info = await TorrentManager.qbittorrent.torrents.info(tag=f"{listener.mid}")
         if len(tor_info) == 0:
-            while True:
+            attempts = 0
+            while attempts < 20:
+                if listener.is_cancelled:
+                    return
                 if add_to_queue and event.is_set():
                     add_to_queue = False
                 tor_info = await TorrentManager.qbittorrent.torrents.info(
@@ -79,7 +82,16 @@ async def add_qb_torrent(listener, path, ratio, seed_time):
                 )
                 if len(tor_info) > 0:
                     break
+                attempts += 1
                 await sleep(1)
+            if len(tor_info) == 0:
+                LOGGER.error(
+                    f"qBittorrent failed to add torrent for mid={listener.mid}: {listener.link}"
+                )
+                await listener.on_download_error(
+                    "Failed to add torrent to qBittorrent! Make sure the link is a valid magnet link or direct .torrent file/URL."
+                )
+                return
         tor_info = tor_info[0]
         listener.name = tor_info.name
         ext_hash = tor_info.hash

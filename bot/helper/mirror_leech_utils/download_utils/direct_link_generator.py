@@ -1491,6 +1491,8 @@ def linkBox(url: str):
 
 
 def gofile(url):
+    from requests.exceptions import ConnectTimeout, ConnectionError as ReqConnectionError, ReadTimeout
+
     try:
         if "::" in url:
             _password = url.split("::")[-1]
@@ -1498,9 +1500,27 @@ def gofile(url):
             url = url.split("::")[-2]
         else:
             _password = ""
-        _id = url.split("/")[-1]
+        parsed_path = urlparse(url).path.rstrip("/")
+        _id = parsed_path.split("/")[-1]
+        if not _id:
+            raise ValueError("Missing GoFile content ID")
     except Exception as e:
         raise DirectDownloadLinkException(f"ERROR: {e.__class__.__name__}")
+
+    def __build_proxies():
+        proxy = Config.TG_PROXY or {}
+        if not isinstance(proxy, dict) or not proxy.get("hostname") or not proxy.get("port"):
+            return None
+        scheme = (proxy.get("scheme") or "http").strip()
+        if scheme == "socks5":
+            scheme = "socks5h"
+        auth = ""
+        if proxy.get("username"):
+            user_ = quote(str(proxy["username"]), safe="")
+            pwd_ = quote(str(proxy.get("password", "")), safe="")
+            auth = f"{user_}:{pwd_}@"
+        proxy_url = f"{scheme}://{auth}{proxy['hostname']}:{proxy['port']}"
+        return {"http": proxy_url, "https": proxy_url}
 
     def __get_token(session):
         headers = {
@@ -1511,61 +1531,104 @@ def gofile(url):
         }
         __url = "https://api.gofile.io/accounts"
         try:
-            __res = session.post(__url, headers=headers).json()
-            if __res["status"] != "ok":
-                raise DirectDownloadLinkException("ERROR: Failed to get token.")
+            __res = session.post(__url, headers=headers, timeout=(10, 20)).json()
+            if __res.get("status") != "ok":
+                raise DirectDownloadLinkException(
+                    f"ERROR: Failed to get GoFile token ({__res.get('status', 'unknown')})."
+                )
             return __res["data"]["token"]
+        except DirectDownloadLinkException:
+            raise
+        except (ConnectTimeout, ReadTimeout, ReqConnectionError):
+            raise DirectDownloadLinkException(
+                "ERROR: ConnectTimeout - server cannot reach api.gofile.io. "
+                "This VPS network/IP is blocked or unable to route to GoFile; configure TG_PROXY / HTTPS_PROXY or use another VPS region."
+            )
         except Exception as e:
-            raise e
+            raise DirectDownloadLinkException(f"ERROR: {e.__class__.__name__}")
 
-    def __fetch_links(session, _id, folderPath=""):
-        _url = f"https://api.gofile.io/contents/{_id}?cache=true"
-        time_slot = int(time()) // 14400
-        raw = f"{user_agent}::en-US::{token}::{time_slot}::gf2026x"
-        wt = sha256(raw.encode()).hexdigest()
+    def __fetch_links(session, content_id, folderPath="", use_api_key=False):
+        _url = f"https://api.gofile.io/contents/{content_id}?cache=true"
         headers = {
             "User-Agent": user_agent,
             "Accept-Encoding": "gzip, deflate, br",
             "Accept": "*/*",
             "Connection": "keep-alive",
-            "Authorization": "Bearer" + " " + token,
-            "X-Website-Token": wt,
+            "Authorization": f"Bearer {token}",
             "X-BL": "en-US",
         }
+        if not use_api_key:
+            time_slot = int(time()) // 14400
+            raw = f"{user_agent}::en-US::{token}::{time_slot}::gf2026x"
+            headers["X-Website-Token"] = sha256(raw.encode()).hexdigest()
         if _password:
             _url += f"&password={_password}"
         try:
-            _json = session.get(_url, headers=headers).json()
+            _json = session.get(_url, headers=headers, timeout=(10, 20)).json()
+        except (ConnectTimeout, ReadTimeout, ReqConnectionError):
+            raise DirectDownloadLinkException(
+                "ERROR: ConnectTimeout - server cannot reach api.gofile.io. "
+                "This VPS network/IP is blocked or unable to route to GoFile; configure TG_PROXY / HTTPS_PROXY or use another VPS region."
+            )
         except Exception as e:
             raise DirectDownloadLinkException(f"ERROR: {e.__class__.__name__}")
-        if _json["status"] in "error-passwordRequired":
+
+        status = _json.get("status", "")
+        if status == "error-passwordRequired":
             raise DirectDownloadLinkException(
                 f"ERROR:\n{PASSWORD_ERROR_MESSAGE.format(url)}"
             )
-        if _json["status"] in "error-passwordWrong":
+        if status == "error-passwordWrong":
             raise DirectDownloadLinkException("ERROR: This password is wrong !")
-        if _json["status"] in "error-notFound":
+        if status == "error-notFound":
             raise DirectDownloadLinkException(
                 "ERROR: File not found on gofile's server"
             )
-        if _json["status"] in "error-notPublic":
+        if status == "error-notPublic":
             raise DirectDownloadLinkException("ERROR: This folder is not public")
+        if status == "error-notPremium":
+            raise DirectDownloadLinkException(
+                "ERROR: GoFile API requires a Premium account token (GOFILE_API_KEY) for direct API access."
+            )
+        if status == "error-rateLimit":
+            raise DirectDownloadLinkException(
+                "ERROR: GoFile API rate limit exceeded. Try again later or update GOFILE_API_KEY."
+            )
+        if status != "ok":
+            raise DirectDownloadLinkException(
+                f"ERROR: GoFile API returned {status or 'unknown error'}"
+            )
 
-        data = _json["data"]
-
+        data = _json.get("data") or {}
         if not details["title"]:
-            details["title"] = data["name"] if data["type"] == "folder" else _id
+            details["title"] = (
+                data.get("name") if data.get("type") == "folder" else content_id
+            )
 
-        contents = data["children"]
+        if data.get("type") == "file" and data.get("link"):
+            item = {
+                "path": ospath.join(folderPath or details["title"]),
+                "filename": data.get("name") or content_id,
+                "url": data["link"],
+            }
+            if "size" in data:
+                size = data["size"]
+                if isinstance(size, str) and size.isdigit():
+                    size = float(size)
+                details["total_size"] += size
+            details["contents"].append(item)
+            return
+
+        contents = data.get("children") or {}
         for content in contents.values():
-            if content["type"] == "folder":
-                if not content["public"]:
+            if content.get("type") == "folder":
+                if not content.get("public"):
                     continue
                 if not folderPath:
                     newFolderPath = ospath.join(details["title"], content["name"])
                 else:
                     newFolderPath = ospath.join(folderPath, content["name"])
-                __fetch_links(session, content["id"], newFolderPath)
+                __fetch_links(session, content["id"], newFolderPath, use_api_key)
             else:
                 if not folderPath:
                     folderPath = details["title"]
@@ -1583,15 +1646,35 @@ def gofile(url):
 
     details = {"contents": [], "title": "", "total_size": 0}
     with Session() as session:
-        try:
+        retry = Retry(
+            total=2,
+            connect=2,
+            read=1,
+            backoff_factor=0.5,
+            status_forcelist=[500, 502, 503, 504],
+            allowed_methods=["GET", "POST"],
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        if proxies := __build_proxies():
+            session.proxies.update(proxies)
+
+        api_key = (Config.GOFILE_API_KEY or "").strip()
+        if api_key:
+            token = api_key
+            use_api_key = True
+        else:
             token = __get_token(session)
-        except Exception as e:
-            raise DirectDownloadLinkException(f"ERROR: {e.__class__.__name__}")
+            use_api_key = False
+
         details["header"] = f"Cookie: accountToken={token}"
         try:
-            __fetch_links(session, _id)
+            __fetch_links(session, _id, use_api_key=use_api_key)
+        except DirectDownloadLinkException:
+            raise
         except Exception as e:
-            raise DirectDownloadLinkException(e)
+            raise DirectDownloadLinkException(f"ERROR: {e}")
 
     if len(details["contents"]) == 1:
         return (details["contents"][0]["url"], details["header"])

@@ -283,3 +283,113 @@ async def load_configurations():
 
     if not await aiopath.exists("accounts"):
         Config.USE_SERVICE_ACCOUNTS = False
+
+
+async def set_bot_commands():
+    from pyrogram.types import BotCommand
+    from ..helper.telegram_helper.bot_commands import BotCommands
+
+    commands = [
+        BotCommand(BotCommands.StartCommand, "Start the Bot"),
+        BotCommand(
+            BotCommands.MirrorCommand[0],
+            f"or /{BotCommands.MirrorCommand[1]} Mirror",
+        ),
+        BotCommand(
+            BotCommands.QbMirrorCommand[0],
+            f"or /{BotCommands.QbMirrorCommand[1]} Mirror torrent using qBittorrent",
+        ),
+        BotCommand(
+            BotCommands.JdMirrorCommand[0],
+            f"or /{BotCommands.JdMirrorCommand[1]} Mirror using JDownloader",
+        ),
+        BotCommand(
+            BotCommands.NzbMirrorCommand[0],
+            f"or /{BotCommands.NzbMirrorCommand[1]} Mirror using SABnzbd",
+        ),
+        BotCommand(
+            BotCommands.YtdlCommand[0],
+            f"or /{BotCommands.YtdlCommand[1]} Mirror yt-dlp supported links",
+        ),
+        BotCommand(
+            BotCommands.GallerydlCommand[0],
+            f"or /{BotCommands.GallerydlCommand[1]} Mirror using gallery-dl",
+        ),
+        BotCommand(
+            BotCommands.LeechCommand[0],
+            f"or /{BotCommands.LeechCommand[1]} Upload to Telegram",
+        ),
+        BotCommand(
+            BotCommands.QbLeechCommand[0],
+            f"or /{BotCommands.QbLeechCommand[1]} Leech torrent using qBittorrent",
+        ),
+        BotCommand(
+            BotCommands.JdLeechCommand[0],
+            f"or /{BotCommands.JdLeechCommand[1]} Leech using JDownloader",
+        ),
+        BotCommand(
+            BotCommands.NzbLeechCommand[0],
+            f"or /{BotCommands.NzbLeechCommand[1]} Leech using SABnzbd",
+        ),
+        BotCommand(
+            BotCommands.YtdlLeechCommand[0],
+            f"or /{BotCommands.YtdlLeechCommand[1]} Leech yt-dlp supported links",
+        ),
+        BotCommand(
+            BotCommands.GallerydlLeechCommand[0],
+            f"or /{BotCommands.GallerydlLeechCommand[1]} Leech using gallery-dl",
+        ),
+        BotCommand(BotCommands.CloneCommand, "Copy file/folder to Drive"),
+        BotCommand(BotCommands.CountCommand, "Count file/folder from GDrive"),
+        BotCommand(
+            BotCommands.UserSetCommand[0],
+            f"or /{BotCommands.UserSetCommand[1]} User settings",
+        ),
+        BotCommand(
+            BotCommands.BotSetCommand[0],
+            f"or /{BotCommands.BotSetCommand[1]} Bot settings",
+        ),
+        BotCommand(BotCommands.StatusCommand, "Get Mirror Status message"),
+        BotCommand(BotCommands.SelectCommand, "Select files from torrent or nzb"),
+        BotCommand(BotCommands.RssCommand, "RSS menu"),
+        BotCommand(BotCommands.ListCommand, "Search files in Drive"),
+        BotCommand(
+            BotCommands.DriveCommand,
+            "Browse Drive index (copy local or upload Telegram)",
+        ),
+        BotCommand(
+            BotCommands.RcloneCommand,
+            "Browse Rclone remotes (copy local or upload Telegram)",
+        ),
+        BotCommand(BotCommands.SearchCommand, "Search for torrents with API"),
+        BotCommand(BotCommands.NzbSearchCommand, "Search for NZBs"),
+        BotCommand(
+            BotCommands.CancelTaskCommand[0],
+            f"or /{BotCommands.CancelTaskCommand[1]} Cancel a task",
+        ),
+        BotCommand(BotCommands.CancelAllCommand, "Cancel all tasks"),
+        BotCommand(
+            BotCommands.ForceStartCommand[0],
+            f"or /{BotCommands.ForceStartCommand[1]} Force start task from queue",
+        ),
+        BotCommand(BotCommands.DeleteCommand, "Delete file/folder from GDrive"),
+        BotCommand(BotCommands.LogCommand, "Get the Bot Log"),
+        BotCommand(BotCommands.UsersCommand, "Show users settings"),
+        BotCommand(BotCommands.AuthorizeCommand, "Authorize user or chat"),
+        BotCommand(BotCommands.UnAuthorizeCommand, "Unauthorize user or chat"),
+        BotCommand(BotCommands.AddSudoCommand, "Add sudo user"),
+        BotCommand(BotCommands.RmSudoCommand, "Remove sudo user"),
+        BotCommand(BotCommands.ShellCommand, "Run commands in Shell"),
+        BotCommand(BotCommands.AExecCommand, "Execute async function"),
+        BotCommand(BotCommands.ExecCommand, "Execute sync function"),
+        BotCommand(BotCommands.ClearLocalsCommand, "Clear exec locals"),
+        BotCommand(BotCommands.RestartCommand, "Restart the Bot"),
+        BotCommand(BotCommands.StatsCommand, "Bot Usage Stats"),
+        BotCommand(BotCommands.PingCommand, "Ping the Bot"),
+        BotCommand(BotCommands.HelpCommand, "All cmds with description"),
+    ]
+    try:
+        await TgClient.bot.set_bot_commands(commands)
+        LOGGER.info(f"Bot commands set successfully ({len(commands)} commands)")
+    except Exception as e:
+        LOGGER.error(f"Failed to set bot commands: {e}")

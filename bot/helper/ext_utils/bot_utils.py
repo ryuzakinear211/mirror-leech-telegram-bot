@@ -232,11 +232,11 @@ def update_user_ldata(id_, key, value):
     user_data[id_][key] = value
 
 
-async def cmd_exec(cmd, shell=False):
+async def cmd_exec(cmd, shell=False, cwd=None):
     if shell:
-        proc = await create_subprocess_shell(cmd, stdout=PIPE, stderr=PIPE)
+        proc = await create_subprocess_shell(cmd, stdout=PIPE, stderr=PIPE, cwd=cwd)
     else:
-        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE, cwd=cwd)
     stdout, stderr = await proc.communicate()
     try:
         stdout = stdout.decode().strip()

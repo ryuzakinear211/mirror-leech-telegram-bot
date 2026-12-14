@@ -7,6 +7,8 @@ from .file_selector import select, confirm_selection
 from .force_start import remove_from_queue, remove_from_queue_callback
 from .gd_count import count_node
 from .gd_delete import delete_file
+from .gd_drive import drive_index
+from .rc_drive import rclone_index
 from .gd_search import gdrive_search, select_type
 from .help import arg_usage, bot_help
 from .mirror_leech import (
@@ -57,6 +59,8 @@ __all__ = [
     "remove_from_queue_callback",
     "count_node",
     "delete_file",
+    "drive_index",
+    "rclone_index",
     "gdrive_search",
     "select_type",
     "arg_usage",

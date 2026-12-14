@@ -1,6 +1,8 @@
+from aiofiles.os import makedirs as aiomakedirs
 from io import BytesIO
 
 from .. import LOGGER
+from ..core.config_manager import Config
 from ..helper.ext_utils.bot_utils import cmd_exec, new_task
 from ..helper.telegram_helper.message_utils import send_message, send_file
 
@@ -12,7 +14,9 @@ async def run_shell(_, message):
         await send_message(message, "No command to execute was given.")
         return
     cmd = cmd[1]
-    stdout, stderr, _ = await cmd_exec(cmd, shell=True)
+    shell_cwd = Config.LOCAL_DOWNLOAD_DIR or "/app/downloads"
+    await aiomakedirs(shell_cwd, exist_ok=True)
+    stdout, stderr, _ = await cmd_exec(cmd, shell=True, cwd=shell_cwd)
     reply = ""
     if len(stdout) != 0:
         reply += f"*Stdout*\n<code>{stdout}</code>\n"

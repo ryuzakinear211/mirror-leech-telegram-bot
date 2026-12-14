@@ -35,7 +35,7 @@ basicConfig(
 
 LOGGER = getLogger(__name__)
 
-DOWNLOAD_DIR = "/app/downloads/"
+DOWNLOAD_DIR = "/app/.tmp_downloads/"
 intervals = {"status": {}, "qb": "", "jd": "", "nzb": "", "stopAll": False}
 qb_torrents = {}
 jd_downloads = {}
